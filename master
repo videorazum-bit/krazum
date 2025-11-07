@@ -1,0 +1,108 @@
+import streamlit as st
+import yfinance as yf
+import plotly.graph_objects as go
+import pandas as pd
+from datetime import datetime, timedelta
+
+# Настройки страницы
+st.set_page_config(page_title="Визуализатор Волатильности", layout="wide")
+
+# Сайдбар с настройками
+st.sidebar.header("⚙️ Настройки графика")
+
+ticker = st.sidebar.text_input("Тикер", "AAPL")
+timeframe = st.sidebar.selectbox(
+    "Таймфрейм",
+    ["1m", "5m", "15m", "30m", "1h", "1d", "1wk"]
+)
+period = st.sidebar.selectbox(
+    "Период",
+    ["1d", "5d", "1mo", "3mo", "6mo", "1y", "2y"]
+)
+
+# Дополнительные настройки
+show_volume = st.sidebar.checkbox("Показать объем", True)
+show_rangeslider = st.sidebar.checkbox("Ползунок диапазона", True)
+
+# Загрузка данных
+@st.cache_data(ttl=300)  # Кэширование на 5 минут
+def load_data(_ticker, _period, _interval):
+    try:
+        data = yf.download(_ticker, period=_period, interval=_interval, progress=False)
+        return data
+    except Exception as e:
+        st.error(f"Ошибка загрузки данных: {e}")
+        return None
+
+# Основной интерфейс
+st.title("📊 Локальный Визуализатор Волатильности")
+st.markdown("---")
+
+try:
+    data = load_data(ticker, period, timeframe)
+    
+    if data is not None and not data.empty:
+        # Свечной график
+        fig = go.Figure(data=[go.Candlestick(
+            x=data.index,
+            open=data['Open'],
+            high=data['High'],
+            low=data['Low'],
+            close=data['Close'],
+            name=ticker
+        )])
+        
+        # Добавление объема
+        if show_volume and 'Volume' in data.columns:
+            fig.add_trace(go.Bar(
+                x=data.index,
+                y=data['Volume'],
+                name="Volume",
+                marker_color='rgba(100, 100, 100, 0.3)',
+                yaxis="y2"
+            ))
+            
+            fig.update_layout(
+                yaxis2=dict(
+                    title="Объем",
+                    overlaying="y",
+                    side="right",
+                    showgrid=False
+                )
+            )
+        
+        # Настройка layout
+        fig.update_layout(
+            title=f"{ticker} - {timeframe} свечи | Период: {period}",
+            xaxis_title="Время",
+            yaxis_title="Цена ($)",
+            template="plotly_dark",
+            height=600,
+            showlegend=True,
+            xaxis_rangeslider_visible=show_rangeslider
+        )
+        
+        st.plotly_chart(fig, use_container_width=True)
+        
+        # Статистика
+        col1, col2, col3, col4 = st.columns(4)
+        with col1:
+            st.metric("Количество свечей", len(data))
+        with col2:
+            price_change = ((data['Close'][-1] - data['Close'][0]) / data['Close'][0]) * 100
+            st.metric("Изменение цены", f"{price_change:.2f}%")
+        with col3:
+            st.metric("Текущая цена", f"${data['Close'][-1]:.2f}")
+        with col4:
+            volatility = data['Close'].pct_change().std() * 100
+            st.metric("Волатильность", f"{volatility:.2f}%")
+            
+        # Таблица с данными
+        with st.expander("📋 Показать сырые данные"):
+            st.dataframe(data.tail(20))
+            
+    else:
+        st.warning("Нет данных для отображения. Проверьте тикер и параметры.")
+
+except Exception as e:
+    st.error(f"Произошла ошибка: {e}")
